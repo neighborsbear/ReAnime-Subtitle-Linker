@@ -2,7 +2,7 @@
 
 ## 설치
 
-1. [최신 릴리스](https://github.com/neighborsbear/ReAnime-Subtitle-Linker/releases/latest)에서 `ReAnime-자막연동기-<버전>.zip`을 받습니다.
+1. [최신 릴리스](https://github.com/neighborsbear/ReAnime-Subtitle-Linker/releases/latest)에서 `ReAnime-Subtitle-Linker-<버전>.zip`을 받습니다.
 2. ZIP을 완전히 풀고 manifest.json이 들어 있는 `ReAnime-자막연동기` 폴더를 계속 사용할 위치에 보관합니다.
 3. Chrome에서 chrome://extensions를 엽니다.
 4. 개발자 모드를 켜고 **압축해제된 확장 프로그램을 로드합니다**를 누릅니다.
