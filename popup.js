@@ -4,7 +4,8 @@ import {translateCues} from './lib/translation.mjs';
 import {isTranslation,needsSearchReview} from './lib/state.mjs';
 import {ensureEngine} from './lib/update.mjs';
 import {checkForUpdate,getUpdateInfo} from './lib/update-check.mjs';
-const $=id=>document.getElementById(id);let tabId=null,state=null,busy=false,editing=false,lastCandidateKey='',lastSourcesKey='';
+import {probeSubtitleTracks,fetchSubtitleBytes,fetchHlsSubtitle,diagnoseFrame,readCueTrack,sortTracks,LANGUAGE_NAMES,looksLikeSubtitle,guessLanguage,formatOfText,bytesFromBase64,textFromBytes,toSrt,fileName} from './lib/extract.mjs';
+const $=id=>document.getElementById(id);let pageUrl='',tabId=null,state=null,busy=false,editing=false,lastCandidateKey='',lastSourcesKey='';
 const messages={'identity-unresolved':'한국어 작품명을 확정하지 못했습니다. 작품 정보를 수정해 주세요',idle:'자막 대기 중',searching:'한국어 자막 찾는 중…',ready:'한국어 자막 적용됨',review:'작품·화가 맞는 후보를 직접 선택해 주세요','anime-not-found':'작품이 자막 목록에 없어 제작자 출처를 조회하지 못했습니다','source-not-found':'작품은 찾았지만 등록된 자막 제작자가 없습니다','not-found':'확인한 출처에서 해당 화의 자막을 찾지 못했습니다',unsupported:'자동으로 가져오지 못한 출처가 있습니다. 아래 안내를 확인해 주세요.',error:'검색에 실패했습니다. 아래 출처와 실패 이유를 확인해 주세요.'};
 function error(text){$('error').textContent=text||'';$('error').hidden=!text;}
 function show(s){
@@ -145,10 +146,13 @@ function previewPosition(){$('positionMarker').style.left=`${$('positionX').valu
 for(const id of ['positionX','positionY']){$(id).oninput=()=>{$(id+'Text').value=`${$(id).value}%`;previewPosition();};$(id).onchange=position;}
 $('resetPosition').onclick=()=>{$('positionX').value=50;$('positionY').value=10;void position();};
 try {const query=new URL(location.href).searchParams.get('tab');tabId=query?Number(query):(await chrome.tabs.query({active:true,currentWindow:true}))[0]?.id;
+  pageUrl=(await chrome.tabs.get(tabId).catch(()=>null))?.url||'';
+  // ReAnime 밖에서는 자막 추출만 쓸 수 있다.
+  if(pageUrl&&!/^https:\/\/reanime\.cz\//.test(pageUrl)){selectTab($('tab-extract'));$('status').textContent='ReAnime 밖에서는 추출 탭만 쓸 수 있습니다.';throw null;}
   const current=await send('GET_STATE');
   if(await ensureEngine(current.state,tabId))$('status').textContent='업데이트 적용 중 · 재생 페이지를 다시 연결합니다';
   else{await action('CONNECT');setInterval(refresh,750);}
-}catch(e){error(e.message);}
+}catch(e){if(e)error(e.message);}
 document.getElementById('openUploader')?.addEventListener('click',e=>{e.preventDefault();chrome.tabs.create({url:chrome.runtime.getURL('uploader.html')});});
 
 // 새 버전 알림
@@ -166,3 +170,101 @@ document.getElementById('checkUpdate')?.addEventListener('click',async e=>{
   try{const info=await checkForUpdate({force:true});showUpdate(info);link.textContent=info.available?`새 버전 v${info.latest}`:'최신 버전입니다';}
   catch(err){link.textContent='확인 실패';link.title=err.message;}
 });
+
+// 자막 추출: 지금 보는 탭(모든 사이트)의 영상 자막을 찾아 파일로 받는다.
+let extractTracks=[],extractTitle='';
+const extractStatus=text=>{$('extractStatus').textContent=text||'';};
+// ReAnime·Flixcloud 밖의 사이트는 처음 한 번 모든 사이트 접근 권한을 받는다(플레이어가 다른 사이트 iframe인 경우가 많다).
+async function extractAccess(){
+  if(/^https:\/\/(?:reanime\.cz|flixcloud\.cc)\//.test(pageUrl))return true;
+  if(await chrome.permissions.contains({origins:['<all_urls>']}))return true;
+  return chrome.permissions.request({origins:['<all_urls>']}).catch(()=>false);
+}
+function renderTracks(){
+  const list=$('extractList');list.replaceChildren();list.hidden=!extractTracks.length;
+  extractTracks.forEach((track,i)=>{
+    const li=document.createElement('li');if(i===0)li.className='best';
+    const info=document.createElement('div');info.className='info';
+    const lang=document.createElement('span');lang.className='lang';lang.textContent=`${LANGUAGE_NAMES[track.language]}${i===0?' · 추천':''}`;
+    const detail=document.createElement('small');detail.textContent=[track.label,track.format?.toUpperCase(),track.source].filter(Boolean).join(' · ');
+    info.append(lang,detail);
+    const button=document.createElement('button');button.className='secondary';button.textContent='받기';button.onclick=()=>downloadTrack(track,button);
+    li.append(info,button);list.append(li);
+  });
+}
+async function findSubtitles(){
+  $('extractFind').disabled=true;$('extractBest').disabled=true;extractStatus('자막 찾는 중…');
+  try{
+    if(!/^https?:/.test(pageUrl))throw Error('웹페이지에서만 자막을 찾을 수 있습니다.');
+    if(!await extractAccess())throw Error('다른 사이트의 영상 자막을 읽으려면 사이트 접근 권한을 허용해 주세요.');
+    let results;
+    try{results=await chrome.scripting.executeScript({target:{tabId,allFrames:true},world:'MAIN',func:probeSubtitleTracks});}
+    catch{results=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:probeSubtitleTracks});}
+    const found=[],seen=new Set();let videos=0;extractTitle='';
+    for(const r of results){const v=r.result;if(!v)continue;videos+=v.videos;if(r.frameId===0)extractTitle=v.title;
+      for(const t of v.tracks){const key=t.url||`${r.frameId}|${t.cueTrack}`;if(seen.has(key))continue;seen.add(key);found.push({...t,frameId:r.frameId,documentId:r.documentId});}}
+    extractTracks=sortTracks(found);renderTracks();
+    extractStatus(extractTracks.length?`자막 ${extractTracks.length}개를 찾았습니다. 맨 위가 추천 자막입니다.`:videos?'영상은 있지만 자막을 찾지 못했습니다. 영상을 재생하거나 플레이어에서 자막을 한 번 켠 뒤 다시 찾아 주세요.':'이 페이지에서 영상을 찾지 못했습니다. 영상이 재생 중인 탭에서 다시 시도해 주세요.');
+  }catch(e){extractTracks=[];renderTracks();extractStatus(e.message);}
+  finally{$('extractFind').disabled=false;$('extractBest').disabled=!extractTracks.length;}
+}
+function saveText(name,text){
+  const url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+async function downloadTrack(track,button){
+  if(button)button.disabled=true;extractStatus(`${LANGUAGE_NAMES[track.language]} 자막 받는 중…`);
+  try{
+    const target={tabId,...(track.documentId?{documentIds:[track.documentId]}:{frameIds:[track.frameId]})};
+    let text,format,note='';
+    if(track.cueTrack){
+      const [r]=await chrome.scripting.executeScript({target,world:'MAIN',func:readCueTrack,args:[track.cueTrack]});
+      const v=r?.result;if(!v||v.error)throw Error(v?.error||'자막을 읽지 못했습니다.');
+      text=v.text;format='vtt';note='\n영상 트랙에서 읽은 자막은 지금까지 불러온 부분만 들어 있을 수 있습니다.';
+    }else if(track.hls){
+      extractStatus(`${LANGUAGE_NAMES[track.language]} 자막 조각을 모으는 중…`);
+      const [r]=await chrome.scripting.executeScript({target,func:fetchHlsSubtitle,args:[track.url]});
+      const v=r?.result;if(!v||v.error)throw Error(v?.error||'HLS 자막을 받지 못했습니다.');
+      text=v.text;format='vtt';
+    }else{
+      const [r]=await chrome.scripting.executeScript({target,func:fetchSubtitleBytes,args:[track.url]});
+      const v=r?.result;if(!v||v.error)throw Error(v?.error||'자막 파일을 받지 못했습니다.');
+      text=textFromBytes(bytesFromBase64(v.base64));
+      if(!looksLikeSubtitle(text))throw Error(track.guess?'이 파일은 자막 형식이 아닙니다. 사이트가 자막을 암호화했거나 다른 용도의 파일일 수 있습니다.':'받은 파일에서 자막 대사를 찾지 못했습니다.');
+      format=formatOfText(text,track.format);
+    }
+    let ext=format;if($('extractSrt').checked&&format!=='srt'){text=toSrt(text,format);ext='srt';}
+    if(!track.language){const lang=guessLanguage(text);if(lang){track={...track,language:lang};note+=`\n내용을 보고 ${LANGUAGE_NAMES[lang]} 자막으로 판단했습니다.`;}}
+    const name=fileName(extractTitle,track,ext);saveText(name,text);
+    extractStatus(`받았습니다: ${name}${note}`);
+  }catch(e){extractStatus(`받지 못했습니다: ${e.message}`);}
+  finally{if(button)button.disabled=false;}
+}
+$('extractFind').onclick=findSubtitles;
+// 자막을 못 찾을 때 원인을 볼 수 있게 프레임·플레이어·네트워크 정보를 복사한다.
+$('extractDiagnose').onclick=async()=>{
+  try{
+    if(!/^https?:/.test(pageUrl))throw Error('웹페이지에서만 쓸 수 있습니다.');
+    if(!await extractAccess())throw Error('사이트 접근 권한을 허용해 주세요.');
+    let results;
+    try{results=await chrome.scripting.executeScript({target:{tabId,allFrames:true},world:'MAIN',func:diagnoseFrame});}
+    catch{results=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:diagnoseFrame});}
+    // 찾은 자막 후보를 실제로 받아 보고 결과(응답 코드·형식·크기·앞부분)를 함께 남긴다.
+    const tests=[];
+    for(const track of extractTracks.filter(t=>t.url&&!t.hls).slice(0,5)){
+      const test={source:track.source,url:(()=>{try{const u=new URL(track.url);return u.origin+u.pathname;}catch{return '';}})()};
+      try{
+        const [r]=await chrome.scripting.executeScript({target:{tabId,...(track.documentId?{documentIds:[track.documentId]}:{frameIds:[track.frameId]})},func:fetchSubtitleBytes,args:[track.url]});
+        const v=r?.result;Object.assign(test,v?.meta||{});if(v?.error)test.error=v.error;
+        if(v?.base64){const text=textFromBytes(bytesFromBase64(v.base64));test.subtitle=looksLikeSubtitle(text);test.head=text.slice(0,80).replace(/[^\x20-\x7e가-힣ぁ-んァ-ヶ\n]/g,'?');}
+      }catch(e){test.error=e.message;}
+      tests.push(test);
+    }
+    const report={version:chrome.runtime.getManifest().version,page:(()=>{try{const u=new URL(pageUrl);return u.origin+u.pathname;}catch{return '';}})(),found:extractTracks.length,tests,frames:results.map(r=>({frameId:r.frameId,...r.result}))};
+    await navigator.clipboard.writeText(JSON.stringify(report,null,1));
+    extractStatus(`진단 정보를 복사했습니다 (프레임 ${results.length}개). 대화창에 붙여 넣어 주세요.`);
+  }catch(e){extractStatus(`진단 정보를 만들지 못했습니다: ${e.message}`);}
+};
+$('extractBest').onclick=()=>{if(extractTracks[0])void downloadTrack(extractTracks[0],$('extractBest'));};
+chrome.storage.local.get('extractSrt').then(r=>{$('extractSrt').checked=!!r.extractSrt;}).catch(()=>{});
+$('extractSrt').onchange=()=>chrome.storage.local.set({extractSrt:$('extractSrt').checked});

@@ -37,6 +37,7 @@ main에 `manifest.json`이 바뀐 커밋이 푸시되면 `.github/workflows/rele
 | `lib/translation.mjs` | 원본(ja/en) 트랙 읽기, Chrome 내장 Translator로 번역 |
 | `lib/discovery.mjs`, `lib/google.mjs`, `lib/naver.mjs`, `lib/ohli.mjs` | 한국어 제목 찾기(Wikidata), 구글 검색 결과, 네이버 블로그, ohli 출처 |
 | `lib/zip.mjs`, `lib/sevenzip.mjs`, `vendor/7zip/` | ZIP/7z/RAR 압축 해제(7-Zip wasm, LGPL), 파일명에서 화 번호 읽기 |
+| `lib/extract.mjs` | 팝업 추출 탭: 지금 보는 탭(모든 사이트)의 자막 트랙 찾기(Artplayer·JW Player·<track>·텍스트 트랙·내려받은 파일·페이지 코드의 자막 주소·HLS m3u8 자막), 진단 정보(`diagnoseFrame`), 한국어→일본어→영어 순 정렬, 파일 받기·SRT 변환 |
 | `lib/batch.mjs` | 팝업에서 여러 파일·압축 파일을 화별로 나눔 |
 | `lib/update.mjs`, `lib/update-check.mjs` | 실행 중 코드 버전(`buildVersion`), GitHub 릴리스 확인 |
 
@@ -68,6 +69,7 @@ main에 `manifest.json`이 바뀐 커밋이 푸시되면 `.github/workflows/rele
 - local `record:<slug>:<ep>|<자막 id>`: 큐, 싱크(offset), 모양, `parserVersion`
 - local `choice:<slug>:<ep>`: 그 화에서 고른 자막
 - local `appearancePrefs`: 마지막으로 고른 자막 모양(크기·배경·외곽선·그림자·위치). 모든 화에 이어서 쓰고 화별 저장값보다 우선한다. 싱크(offset)는 화별로 둔다.
+- local `extractSrt`: 추출 탭의 "SRT로 바꿔서 받기" 선택값
 - local `catalog`, `updateInfo`, `arcaUpload`, `arcaUploadSettings`, `engineReloadAttempt`, `pendingEngineUpdate`
 - session `tab:<tabId>`: 큐를 뺀 탭 상태
 
@@ -79,4 +81,5 @@ main에 `manifest.json`이 바뀐 커밋이 푸시되면 `.github/workflows/rele
 - 주석, 사용자에게 보이는 문구, 오류 메시지는 한국어로 쓴다.
 - `chrome.scripting.executeScript`로 주입하는 함수(`fillArcaForm`, `readArcaDocument`, `controlNativeSubtitles`, `readGoogleResults`)는 직렬화되어 실행되므로 **바깥 변수나 import를 쓰면 안 된다**.
 - 비동기 작업은 `requestId`/토큰으로 낡은 결과를 버린다. `await` 뒤에는 상태가 바뀌었는지 다시 확인하는 기존 패턴을 지킨다.
+- 자막 추출은 자막 파일을 **그 프레임 안에서**(`fetchSubtitleBytes`, ISOLATED world) 받는다. Flixcloud 자막 서버는 Referer/Origin이 플레이어 사이트가 아니면 404를 돌려준다. ReAnime·Flixcloud 밖에서는 `optional_host_permissions`의 `<all_urls>`를 처음 쓸 때 요청한다.
 - 메시지 종류를 추가하면 `background.js` `handle()`의 발신자별 `allowed` 목록에도 넣는다.
