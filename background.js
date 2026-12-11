@@ -6,6 +6,7 @@ import {searchGoogle} from './lib/google.mjs';
 import {readArcaViaTab} from './lib/arca-tab.mjs';
 const readTab=url=>readArcaViaTab(url);
 import {buildVersion,resumeUpdatedTab} from './lib/update.mjs';
+import {checkForUpdate} from './lib/update-check.mjs';
 
 const states=new Map(),selectionJobs=new Map(),nativeJobs=new Map(),publishJobs=new Map(),navigationJobs=new Map();let catalogJob=null,storageQueue=Promise.resolve();
 const parserVersion=2;
@@ -328,3 +329,9 @@ chrome.tabs.onUpdated.addListener((tabId,change)=>{
 });
 chrome.tabs.onRemoved.addListener(tabId=>{states.delete(tabId);selectionJobs.delete(tabId);navigationJobs.delete(tabId);void chrome.storage.session.remove(`tab:${tabId}`);});
 void resumeUpdatedTab().catch(()=>{});
+
+// 새 버전 알림: 시작 시와 6시간마다 GitHub 릴리스를 확인한다.
+const runUpdateCheck=force=>checkForUpdate({force}).catch(()=>{});
+chrome.runtime.onInstalled.addListener(()=>{chrome.alarms.create('update-check',{periodInMinutes:360});void runUpdateCheck(true);});
+chrome.runtime.onStartup.addListener(()=>{void runUpdateCheck(false);});
+chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='update-check')void runUpdateCheck(true);});

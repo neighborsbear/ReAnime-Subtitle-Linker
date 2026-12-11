@@ -3,6 +3,7 @@ import {prepareSubtitleFiles} from './lib/batch.mjs';
 import {translateCues} from './lib/translation.mjs';
 import {isTranslation,needsSearchReview} from './lib/state.mjs';
 import {ensureEngine} from './lib/update.mjs';
+import {checkForUpdate,getUpdateInfo} from './lib/update-check.mjs';
 const $=id=>document.getElementById(id);let tabId=null,state=null,busy=false,editing=false,lastCandidateKey='',lastSourcesKey='';
 const messages={'identity-unresolved':'한국어 작품명을 확정하지 못했습니다. 작품 정보를 수정해 주세요',idle:'자막 대기 중',searching:'한국어 자막 찾는 중…',ready:'한국어 자막 적용됨',review:'작품·화가 맞는 후보를 직접 선택해 주세요','anime-not-found':'작품이 자막 목록에 없어 제작자 출처를 조회하지 못했습니다','source-not-found':'작품은 찾았지만 등록된 자막 제작자가 없습니다','not-found':'확인한 출처에서 해당 화의 자막을 찾지 못했습니다',unsupported:'자동으로 가져오지 못한 출처가 있습니다. 아래 안내를 확인해 주세요.',error:'검색에 실패했습니다. 아래 출처와 실패 이유를 확인해 주세요.'};
 function error(text){$('error').textContent=text||'';$('error').hidden=!text;}
@@ -149,3 +150,19 @@ try {const query=new URL(location.href).searchParams.get('tab');tabId=query?Numb
   else{await action('CONNECT');setInterval(refresh,750);}
 }catch(e){error(e.message);}
 document.getElementById('openUploader')?.addEventListener('click',e=>{e.preventDefault();chrome.tabs.create({url:chrome.runtime.getURL('uploader.html')});});
+
+// 새 버전 알림
+function showUpdate(info){
+  const banner=document.getElementById('updateBanner');if(!banner)return;
+  banner.hidden=!info?.available;if(!info?.available)return;
+  document.getElementById('updateVersion').textContent=`v${info.latest}`;
+  document.getElementById('updateCurrent').textContent=info.current;
+  const download=document.getElementById('updateDownload');download.hidden=!info.download;if(info.download)download.href=info.download;
+  document.getElementById('updatePage').href=info.page;
+}
+getUpdateInfo().then(showUpdate).then(()=>checkForUpdate()).then(showUpdate).catch(()=>{});
+document.getElementById('checkUpdate')?.addEventListener('click',async e=>{
+  e.preventDefault();const link=e.currentTarget;link.textContent='확인 중…';
+  try{const info=await checkForUpdate({force:true});showUpdate(info);link.textContent=info.available?`새 버전 v${info.latest}`:'최신 버전입니다';}
+  catch(err){link.textContent='확인 실패';link.title=err.message;}
+});
