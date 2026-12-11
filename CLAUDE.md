@@ -15,7 +15,7 @@
 2. `lib/update.mjs`의 `buildVersion`
 3. `popup.html`의 버전 표시 (README 첫 줄·설치 안내의 버전도 함께)
 
-main에 `manifest.json`이 바뀐 커밋이 푸시되면 `.github/workflows/release.yml`이 `manifest.json`과 `buildVersion`이 같은지 검사하고, 폴더 전체(`.git`, `.github`, `dist` 제외)를 `ReAnime-자막연동기-<버전>.zip`으로 묶어 `v<버전>` 릴리스를 만든다. 확장은 시작할 때와 6시간마다 GitHub 최신 릴리스를 확인해 아이콘에 NEW 배지를 띄운다(`lib/update-check.mjs`).
+main에 `manifest.json`이 바뀐 커밋이 푸시되면 `.github/workflows/release.yml`이 `manifest.json`과 `buildVersion`이 같은지 검사하고, 폴더 전체(`.git`, `.github`, `dist`, `CLAUDE.md` 제외)를 `ReAnime-자막연동기/` 폴더에 담아 `ReAnime-Subtitle-Linker-<버전>.zip`으로 묶어(GitHub이 첨부 이름의 한글을 지우므로 ZIP 이름은 영문) `v<버전>` 릴리스를 만든다. 확장은 시작할 때와 6시간마다 GitHub 최신 릴리스를 확인해 아이콘에 NEW 배지를 띄운다(`lib/update-check.mjs`).
 
 ## 구조
 
