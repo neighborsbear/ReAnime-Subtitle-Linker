@@ -67,6 +67,7 @@ main에 `manifest.json`이 바뀐 커밋이 푸시되면 `.github/workflows/rele
 
 - local `record:<slug>:<ep>|<자막 id>`: 큐, 싱크(offset), 모양, `parserVersion`
 - local `choice:<slug>:<ep>`: 그 화에서 고른 자막
+- local `appearancePrefs`: 마지막으로 고른 자막 모양(크기·배경·외곽선·그림자·위치). 모든 화에 이어서 쓰고 화별 저장값보다 우선한다. 싱크(offset)는 화별로 둔다.
 - local `catalog`, `updateInfo`, `arcaUpload`, `arcaUploadSettings`, `engineReloadAttempt`, `pendingEngineUpdate`
 - session `tab:<tabId>`: 큐를 뺀 탭 상태
 
