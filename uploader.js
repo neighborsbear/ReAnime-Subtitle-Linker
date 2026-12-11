@@ -1,5 +1,7 @@
 import {decodeSubtitle,parseSubtitle} from './lib/subtitles.mjs';
 import {SUBTITLE_EXT,DEFAULT_BOARD,boardUrl,postIdFrom,arcaTitle,arcaBody,headerLine,titleKey,episodeOf,formatOf,normalizeText,sortItems,duplicates,fillArcaForm} from './lib/arca-upload.mjs';
+import {findArcaSubtitles,blockedPage,ARCA_BOARD} from './lib/arca.mjs';
+import {readArcaViaTab} from './lib/arca-tab.mjs';
 const $=id=>document.getElementById(id);
 const STORE='arcaUpload',SETTINGS='arcaUploadSettings';
 let items=[],progress={},tabId=null,pending=null,running=false,timer=null,nextId=1;
@@ -29,6 +31,9 @@ function render(){
     else if(url){tr.className='done';const a=document.createElement('a');a.href=url;a.target='_blank';a.textContent='올림 ↗';
       const undo=document.createElement('button');undo.className='text-button';undo.textContent='취소';undo.title='올림 기록 지우기';
       undo.onclick=async()=>{delete progress[titleKey(animeTitle())][item.episode];await saveProgress();render();};state.append(a,' ',undo);}
+    else if(item.existing&&!item.allowDuplicate){tr.className='warn';const a=document.createElement('a');a.href=item.existing;a.target='_blank';a.textContent='이미 있음 ↗';
+      const force=document.createElement('button');force.className='text-button';force.textContent='그래도 올리기';force.title='중복 경고를 무시하고 이 화를 올립니다';
+      force.onclick=()=>{item.allowDuplicate=true;item.include=true;error('');status(`${item.episode}화는 중복 확인 없이 올립니다. 다음 화 채우기를 눌러 주세요.`);render();};state.append(a,' ',force);}
     else if(item.include&&item.episode==null){tr.className='warn';state.textContent='화 번호 입력 필요';}
     else if(item.include&&dup.has(item.episode)){tr.className='warn';state.textContent='화 번호 중복';}
     else state.textContent=pending?.id===item.id?'작성 중':item.include?'대기':'제외';
@@ -70,11 +75,36 @@ async function openWrite(url){
   const tab=await chrome.tabs.create({url,active:true});tabId=tab.id;await waitForLoad(tabId);
 }
 
+// 아카라이브 글을 읽는다. 보안 확인에 막히면 보이지 않는 탭으로 다시 읽는다.
+async function readArca(url){
+  try{const r=await fetch(url,{credentials:'omit',signal:AbortSignal.timeout(15000)});if(r.ok){const html=await r.text();if(!blockedPage(html))return html;}}catch{}
+  return readArcaViaTab(url);
+}
+// 같은 작품·같은 화 자막 글(본문 첫 줄 기준)이 이미 있으면 글 주소를 돌려준다.
+async function existingPosts(episode){
+  const r=await findArcaSubtitles({title:animeTitle(),aliases:[],season:null,episode},readArca);
+  return r.candidates.map(c=>c.sourceUrl);
+}
+
 async function fillNext(){
   clearInterval(timer);timer=null;error('');
   const item=nextItem();
   if(!item){running=false;pending=null;status('모든 화를 올렸습니다.');render();return;}
   let board;try{board=boardUrl($('board').value);}catch(e){return stop(e.message);}
+  // 같은 화 글이 이미 있으면 기존 글을 새 탭에 열고 멈춘다. '그래도 올리기'를 누른 화는 건너뛴다.
+  if(board===ARCA_BOARD&&!item.allowDuplicate){
+    pending=item;render();status(`${item.episode}화 · 아카라이브에 이미 올라간 글이 있는지 확인 중…`);
+    let found=[],checkError='';
+    try{found=await existingPosts(item.episode);}catch(e){checkError=e.message;}
+    if(!running){pending=null;render();return;}
+    if(found.length){
+      item.existing=found[0];pending=null;
+      await chrome.tabs.create({url:found[0],active:true}).catch(()=>{});
+      stop(`⚠ ${item.episode}화는 이미 올라간 자막이 있습니다. 기존 글을 새 탭에 열었습니다.\n중복이면 표에서 이 화의 체크를 끄고, 그래도 올리려면 표의 '그래도 올리기'를 누른 뒤 다시 시작해 주세요.`);
+      return;
+    }
+    if(checkError)error(`${item.episode}화 중복 확인을 하지 못했습니다(${checkError}). 아카라이브에서 직접 확인해 주세요.`);
+  }
   pending=item;render();status(`${item.episode}화 글쓰기 칸을 채우는 중…`);
   try{
     await openWrite(`${board}/write`);
