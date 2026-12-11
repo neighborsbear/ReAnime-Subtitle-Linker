@@ -1,6 +1,6 @@
 import {identifyEpisode,loadCatalog,searchSubtitles,searchDirectSource,downloadSubtitle} from './lib/search.mjs';
 import {decodeSubtitle,parseSubtitle} from './lib/subtitles.mjs';
-import {initialState,beginSearch,acceptResult,replaceSubtitle,isTranslation} from './lib/state.mjs';
+import {initialState,beginSearch,acceptResult,replaceSubtitle as replaceWith,isTranslation} from './lib/state.mjs';
 import {controlNativeSubtitles} from './lib/player-bridge.mjs';
 import {searchGoogle} from './lib/google.mjs';
 import {readArcaViaTab} from './lib/arca-tab.mjs';
@@ -15,7 +15,17 @@ const outdatedRecord=r=>r&&r.parserVersion!==parserVersion&&!r.selection?.id?.st
 const recordKey=(episode,id)=>`record:${episode.key}|${id}`;
 const publicState=s=>({...s,cueCount:s.cues.length,cues:undefined});
 const compact=s=>({...s,cues:undefined});
+// 자막 모양(크기·효과·위치)은 마지막으로 고른 값을 모든 작품·화에 이어서 쓴다. 싱크 보정은 화마다 따로 둔다.
+let appearancePrefs=null;
+const prefsReady=chrome.storage.local.get('appearancePrefs').then(r=>{appearancePrefs=r.appearancePrefs||null;}).catch(()=>{});
+const replaceSubtitle=(state,selection,cues,saved={})=>replaceWith(state,selection,cues,saved,appearancePrefs);
+async function savePrefs(appearance) {
+  const {scale,background,outline,shadow,position}=appearance;
+  appearancePrefs={scale,background,outline,shadow,...(position?{position}:{})};
+  await chrome.storage.local.set({appearancePrefs});
+}
 async function getState(tabId) {
+  await prefsReady;
   if(states.has(tabId))return states.get(tabId);
   const stored=(await chrome.storage.session.get(`tab:${tabId}`))[`tab:${tabId}`];
   const reusable=stored&&(stored.engineVersion===engineVersion||stored.selectedId||stored.status==='idle');
@@ -321,6 +331,7 @@ async function handle(message,sender) {
     const a=message.value;if(!a||!Number.isFinite(a.scale)||a.scale<0.5||a.scale>2||['background','outline','shadow'].some(k=>typeof a[k]!=='boolean'))throw Error('표시 설정을 확인하세요.');
     s={...s,appearance:{...s.appearance,scale:a.scale,background:a.background,outline:a.outline,shadow:a.shadow}};
   }
+  if(message.type==='APPEARANCE'||message.type==='POSITION')await savePrefs(s.appearance);
   await saveSelection(s);if(states.get(tabId)!==previous)return {state:publicState(await getState(tabId))};await publish(tabId,s);return {state:publicState(s)};
 }
 chrome.runtime.onMessage.addListener((message,sender,respond)=>{handle(message,sender).then(respond).catch(e=>respond({error:e.message}));return true;});
