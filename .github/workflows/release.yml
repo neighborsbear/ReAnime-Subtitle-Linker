@@ -41,7 +41,7 @@ jobs:
         run: |
           name="ReAnime-자막연동기"
           mkdir -p "dist/$name"
-          rsync -a --exclude .git --exclude .github --exclude dist ./ "dist/$name/"
+          rsync -a --exclude .git --exclude .github --exclude dist --exclude CLAUDE.md ./ "dist/$name/"
           (cd dist && zip -qr "$name-${{ steps.v.outputs.version }}.zip" "$name")
 
       - name: Publish release

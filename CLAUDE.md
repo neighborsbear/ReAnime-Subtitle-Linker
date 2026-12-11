@@ -1,0 +1,81 @@
+# CLAUDE.md
+
+크롬 확장 **ReAnime-자막연동기**(구 이름 씨몽키). ReAnime(`reanime.cz`) 재생 페이지의 Flixcloud 플레이어 위에 한국어 자막을 덧씌운다. 자막은 아카라이브 gamedata 채널, 블로그·드라이브 출처, 사용자 파일, Chrome 내장 번역에서 가져온다. Windows PC Chrome 127+ 대상, Manifest V3.
+
+## 빌드·실행·테스트
+
+- 빌드 단계, 번들러, `package.json`, 테스트 코드가 **없다**. 소스 파일이 그대로 확장 폴더다.
+- 실행: `chrome://extensions` → 개발자 모드 → "압축해제된 확장 프로그램 로드"로 이 폴더 선택. 고친 뒤에는 확장 카드의 새로고침(↻)과 ReAnime 탭 F5.
+- 검증은 실제 브라우저에서만 가능하다. 순수 함수(`lib/arca.mjs`, `lib/subtitles.mjs`, `lib/state.mjs` 등)는 `node --input-type=module`로 import해서 확인할 수 있다(`chrome` 전역을 쓰지 않는 함수만).
+
+## 버전 올리기·배포
+
+버전은 **세 곳을 같은 값으로** 올린다.
+1. `manifest.json`의 `version`, `version_name`
+2. `lib/update.mjs`의 `buildVersion`
+3. `popup.html`의 버전 표시 (README 첫 줄·설치 안내의 버전도 함께)
+
+main에 `manifest.json`이 바뀐 커밋이 푸시되면 `.github/workflows/release.yml`이 `manifest.json`과 `buildVersion`이 같은지 검사하고, 폴더 전체(`.git`, `.github`, `dist` 제외)를 `ReAnime-자막연동기-<버전>.zip`으로 묶어 `v<버전>` 릴리스를 만든다. 확장은 시작할 때와 6시간마다 GitHub 최신 릴리스를 확인해 아이콘에 NEW 배지를 띄운다(`lib/update-check.mjs`).
+
+## 구조
+
+| 파일 | 역할 |
+|---|---|
+| `background.js` | 서비스 워커(module). 탭별 상태(`states` Map), 검색·선택·저장, 메시지 라우팅, 업데이트 알람 |
+| `site.js` | `reanime.cz` 콘텐츠 스크립트. URL(`/watch/<slug>?ep=N`)을 500ms마다 확인해 `EPISODE`/`LEAVE` 전송, 우하단 상태 상자 |
+| `player.js` | `flixcloud.cc/e/*` 모든 프레임, `document_start`. 자막 오버레이 렌더링, 자막 PiP 버튼, `PLAYER_READY` 전송 |
+| `popup.html/js/css` | 확장 팝업(자막 설정): 후보 선택, 파일 열기, 싱크·위치·모양, 번역, 업데이트 안내 |
+| `uploader.html/js/css` | 아카라이브 반자동 업로드 도우미(팝업 맨 아래 링크로 연다) |
+| `lib/search.mjs` | 검색 본체: `identifyEpisode`, `loadCatalog`(anissia), `searchSubtitles`, `searchDirectSource`, `downloadSubtitle`, `allowedUrl` |
+| `lib/arca.mjs` | 아카라이브 자막 글 형식·검색·본문 추출(`findArcaSubtitles`, `extractArcaSubtitle`) |
+| `lib/arca-tab.mjs` | Cloudflare에 막히면 비활성 탭으로 arca.live를 열어 HTML을 읽음 |
+| `lib/arca-upload.mjs` | 업로더 도우미 로직, `fillArcaForm`(아카라이브 글쓰기 탭 MAIN world에서 실행) |
+| `lib/subtitles.mjs` | 인코딩 판별(`decodeSubtitle`), SMI/SRT/VTT/ASS 파싱, `activeCues` |
+| `lib/state.mjs` | 순수 상태 전이(`initialState`, `beginSearch`, `acceptResult`, `replaceSubtitle`) |
+| `lib/render.mjs`, `lib/pip.mjs` | 자막 그리기, Document PiP 컨트롤러 |
+| `lib/player-bridge.mjs` | `controlNativeSubtitles`: 플레이어(artplayer) 내장 자막 트랙 조회·켜기·끄기 (MAIN world 주입) |
+| `lib/translation.mjs` | 원본(ja/en) 트랙 읽기, Chrome 내장 Translator로 번역 |
+| `lib/discovery.mjs`, `lib/google.mjs`, `lib/naver.mjs`, `lib/ohli.mjs` | 한국어 제목 찾기(Wikidata), 구글 검색 결과, 네이버 블로그, ohli 출처 |
+| `lib/zip.mjs`, `lib/sevenzip.mjs`, `vendor/7zip/` | ZIP/7z/RAR 압축 해제(7-Zip wasm, LGPL), 파일명에서 화 번호 읽기 |
+| `lib/batch.mjs` | 팝업에서 여러 파일·압축 파일을 화별로 나눔 |
+| `lib/update.mjs`, `lib/update-check.mjs` | 실행 중 코드 버전(`buildVersion`), GitHub 릴리스 확인 |
+
+`player.js`가 동적 import하는 `lib/render.mjs`, `lib/subtitles.mjs`, `lib/translation.mjs`, `lib/pip.mjs`는 `web_accessible_resources`에 들어 있어야 한다. 새 모듈을 player 쪽에서 import하면 manifest에도 추가한다. 외부 주소를 새로 읽으려면 `host_permissions`와 `lib/search.mjs`의 `allowedUrl` 허용 목록을 **둘 다** 고친다.
+
+## 자막 검색 순서 (`searchSubtitles`)
+
+1. **아카라이브 gamedata 자막 카테고리를 가장 먼저** 확인. 찾으면 바로 반환
+2. anissia 자막 목록(카탈로그, 24시간 캐시)에 등록된 제작자 블로그
+3. 구글 웹 검색(넓은 검색 포함)
+
+`exact` 후보를 차례로 받아 자동 적용한다. 다 실패하면 웹 검색을 한 번 더 돈다. 플레이어에 한국어 내장 트랙이 있으면 `applyNativeKorean`이 그것을 쓰고 자동 검색 결과는 적용하지 않는다. 사용자가 직접 고른 것(`manual`, `local:`, 번역)은 자동 선택이 덮어쓰지 않는다.
+
+## 아카라이브 자막 글 형식 (`lib/arca.mjs`)
+
+- 제목: `<작품명> Episode N`. 80자(`TITLE_LIMIT`)를 넘으면 작품명을 줄이고 `…`를 붙인다. 제목은 검색 후보를 좁힐 때만 쓴다.
+- 본문 첫 줄: `#ReAnime-자막연동기 <작품명 전체> | Episode N`. **실제 판정 기준**이다(작품명은 NFKC 후 글자·숫자만 비교).
+- 본문 끝 줄: `#ReAnime-자막연동기 끝`. 없으면 글이 잘린 것으로 보고 버린다.
+- 새 글은 `MARK`/`END_MARK`로 쓴다. 이름 변경 전 표시 `#씨몽키`(`LEGACY_MARKS`)로 올라간 글도 **계속 읽어야 한다**. `parseHeader`가 반환하는 `mark`와 같은 표시의 끝 줄(`<mark> 끝`)을 찾는다. 읽기 호환을 지우지 않는다.
+- 검색: `https://arca.live/b/gamedata?category=subtitle&target=title_content&keyword=…`. 키워드는 라틴 제목이면 앞 3단어, 그 밖이면 앞 10글자. 최대 3페이지, 글 6개까지 연다.
+- 본문은 HTML을 줄로 되돌린 뒤(`htmlToLines`) 빈 줄이 사라진 SRT/VTT 블록을 `repairBlocks`로 복구한다.
+
+## 업로드 도우미 (`uploader.*`)
+
+화 순서대로 아카라이브 글쓰기 탭을 열어 카테고리(기본 `자막`)·제목·본문을 채운다. **등록 버튼은 사용자가 직접 누른다**(자동 등록 금지). 글 주소(`/b/<채널>/<번호>`)로 이동하면 등록으로 보고 다음 화로 넘어간다. 올린 기록은 `chrome.storage.local`의 `arcaUpload`에 작품별(`titleKey`)로 저장한다. 본문은 Froala 인스턴스 → 붙여넣기 이벤트 → `innerHTML` 순으로 시도하고, `<`·`>`는 이스케이프해 SMI 태그를 글자로 남긴다.
+
+## 저장소 키 (`chrome.storage`)
+
+- local `record:<slug>:<ep>|<자막 id>`: 큐, 싱크(offset), 모양, `parserVersion`
+- local `choice:<slug>:<ep>`: 그 화에서 고른 자막
+- local `catalog`, `updateInfo`, `arcaUpload`, `arcaUploadSettings`, `engineReloadAttempt`, `pendingEngineUpdate`
+- session `tab:<tabId>`: 큐를 뺀 탭 상태
+
+자막 파서 결과가 바뀌면 `background.js`의 `parserVersion`을 올린다. 그러면 저장된 기록을 다시 받는다(`local:`·`native` 기록 제외).
+
+## 코드 규칙
+
+- 코드는 공백을 최소화한 압축된 한 줄 스타일이다. 기존 스타일을 따르고 재포맷하지 않는다.
+- 주석, 사용자에게 보이는 문구, 오류 메시지는 한국어로 쓴다.
+- `chrome.scripting.executeScript`로 주입하는 함수(`fillArcaForm`, `readArcaDocument`, `controlNativeSubtitles`, `readGoogleResults`)는 직렬화되어 실행되므로 **바깥 변수나 import를 쓰면 안 된다**.
+- 비동기 작업은 `requestId`/토큰으로 낡은 결과를 버린다. `await` 뒤에는 상태가 바뀌었는지 다시 확인하는 기존 패턴을 지킨다.
+- 메시지 종류를 추가하면 `background.js` `handle()`의 발신자별 `allowed` 목록에도 넣는다.

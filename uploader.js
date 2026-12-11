@@ -142,5 +142,5 @@ $('loadTitle').onclick=async()=>{
 const stored=await chrome.storage.local.get([STORE,SETTINGS]);
 progress=stored[STORE]||{};
 const s=stored[SETTINGS]||{};
-$('title').value=s.title||'';$('board').value=s.board||DEFAULT_BOARD;$('category').value=s.category||'자막';$('autoNext').checked=s.autoNext!==false;$('delay').value=s.delay??10;
+$('title').value=s.title||'';$('board').value=s.board||DEFAULT_BOARD;$('category').value=s.category||'자막';$('autoNext').checked=s.autoNext!==false;$('delay').value=s.delay??1;
 render();
