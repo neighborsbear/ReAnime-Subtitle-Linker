@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "씨몽키",
-  "version": "0.2.52",
-  "version_name": "0.2.52 · Windows Chrome",
+  "name": "ReAnime-자막연동기",
+  "version": "0.2.53",
+  "version_name": "0.2.53 · Windows Chrome",
   "description": "ReAnime/Flixcloud 한국어 자막 검색·불러오기, 회차별 저장과 싱크 조절. Windows Chrome용. 자막 PiP 베타. 아카라이브 업로드 도우미.",
   "permissions": [
     "storage",
     "scripting",
-    "unlimitedStorage"
+    "unlimitedStorage",
+    "alarms"
   ],
   "host_permissions": [
     "https://reanime.cz/*",
@@ -25,14 +26,15 @@
     "https://blogfiles.pstatic.net/*",
     "https://www.wikidata.org/*",
     "https://www.google.com/*",
-    "https://arca.live/*"
+    "https://arca.live/*",
+    "https://api.github.com/*"
   ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
   },
   "action": {
-    "default_title": "씨몽키 · 자막 설정",
+    "default_title": "ReAnime-자막연동기 · 자막 설정",
     "default_popup": "popup.html"
   },
   "content_scripts": [

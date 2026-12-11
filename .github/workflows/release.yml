@@ -1,0 +1,54 @@
+name: Release
+
+# main에 manifest.json의 version이 바뀐 커밋이 올라오면
+# 확장 ZIP을 만들어 GitHub 릴리스(v<version>)로 게시한다.
+# 확장 프로그램은 이 릴리스를 보고 새 버전 알림을 띄운다.
+on:
+  push:
+    branches: [main]
+    paths: [manifest.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: v
+        run: |
+          version=$(jq -r .version manifest.json)
+          build=$(sed -n "s/.*buildVersion='\([^']*\)'.*/\1/p" lib/update.mjs)
+          if [ "$version" != "$build" ]; then
+            echo "::error::manifest.json($version)과 lib/update.mjs buildVersion($build)이 다릅니다."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Build ZIP
+        if: steps.v.outputs.exists == 'false'
+        run: |
+          name="ReAnime-자막연동기"
+          mkdir -p "dist/$name"
+          rsync -a --exclude .git --exclude .github --exclude dist ./ "dist/$name/"
+          (cd dist && zip -qr "$name-${{ steps.v.outputs.version }}.zip" "$name")
+
+      - name: Publish release
+        if: steps.v.outputs.exists == 'false'
+        run: |
+          gh release create "v${{ steps.v.outputs.version }}" dist/*.zip \
+            --title "ReAnime-자막연동기 v${{ steps.v.outputs.version }}" \
+            --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
