@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "ReAnime-자막연동기",
-  "version": "0.2.63",
-  "version_name": "0.2.63 · Windows Chrome",
+  "version": "0.2.64",
+  "version_name": "0.2.64 · Windows Chrome",
   "description": "ReAnime/Flixcloud 한국어 자막 검색·불러오기, 회차별 저장과 싱크 조절. Windows Chrome용. 자막 PiP 베타. 아카라이브 업로드 도우미. 보고 있는 영상의 자막 추출.",
   "permissions": [
     "storage",
