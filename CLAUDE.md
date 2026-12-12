@@ -58,7 +58,7 @@ main에 `manifest.json`이 바뀐 커밋이 푸시되면 `.github/workflows/rele
 - 본문 끝 줄: `#ReAnime-자막연동기 끝`. 없으면 글이 잘린 것으로 보고 버린다.
 - 새 글은 `MARK`/`END_MARK`로 쓴다. 이름 변경 전 표시 `#씨몽키`(`LEGACY_MARKS`)로 올라간 글도 **계속 읽어야 한다**. `parseHeader`가 반환하는 `mark`와 같은 표시의 끝 줄(`<mark> 끝`)을 찾는다. 읽기 호환을 지우지 않는다.
 - 채널: `ARCA_BOARDS`(`gamedata`, 이전 예정인 `datark`)를 앞에서부터 검색하고, 찾으면 멈춘다. 목록에서는 두 채널의 글 주소를 모두 받으므로 gamedata가 datark로 넘겨져도 동작한다. 없는 채널(HTTP 404)은 숨은 탭으로 다시 열지 않고 안내하지도 않는다. 채널을 바꾸거나 더할 때는 `ARCA_BOARDS`만 고친다.
-- 검색: `https://arca.live/b/<채널>?category=subtitle&target=title_content&keyword=…`. 키워드는 라틴 제목이면 앞 3단어, 그 밖이면 앞 10글자. 최대 3페이지, 글 6개까지 연다.
+- 검색: `https://arca.live/b/<채널>?category=subtitle&target=<title|title_content>&keyword=…`. 키워드는 라틴 제목이면 앞 3단어, 그 밖이면 앞 10글자. 먼저 **제목 검색**(`target=title`)으로 `<키워드> Episode N`을 찾는다(아카라이브 제목 검색은 모든 단어를 포함한 글만 돌려줘서 그 화 글만 나온다). 못 찾으면 `title_content`로 키워드만 넓게 찾는다. 본문 검색으로는 `#ReAnime-자막연동기` 표시를 찾을 수 없다. 페이지마다 제목의 화 번호가 같은 글을 열어 본문 첫 줄로 확인하고, 다른 시즌·작품이면 다음 페이지를 계속 본다(80자로 잘린 제목은 시즌끼리 똑같아 보인다). 공지는 건너뛰고, 화 번호를 못 읽은 글은 마지막에 연다. 최대 5페이지, 글 8개까지 연다.
 - 본문은 HTML을 줄로 되돌린 뒤(`htmlToLines`) 빈 줄이 사라진 SRT/VTT 블록을 `repairBlocks`로 복구한다.
 
 ## 업로드 도우미 (`uploader.*`)
