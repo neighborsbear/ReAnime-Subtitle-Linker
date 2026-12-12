@@ -49,7 +49,7 @@ main에 `manifest.json`이 바뀐 커밋이 푸시되면 `.github/workflows/rele
 2. anissia 자막 목록(카탈로그, 24시간 캐시)에 등록된 제작자 블로그
    - anissia는 제작자마다 **최신 화 글 주소 하나**만 남긴다(`anime/caption/animeNo/<번호>`, 최근 자막 페이지와 같은 데이터, 화별 기록 없음). 그 글을 기점으로 찾는다.
    - 요청 화 = 최신 화: 그 글을 직접 열어 파일 하나로 확정되면 바로 쓴다.
-   - 지난 화: 그 글 첨부에서 해당 화 번호 파일을 고른다(한 글에 전 화를 모으는 제작자). 파일 번호가 최신 화보다 크면 통산 번호로 보고 차이만큼 옮긴 파일을 확인 후보로 낸다. 없으면 그 글 제목에서 화 번호를 뗀 작품 표기(`creatorTitle`, 한글 포함일 때만)를 블로그 검색어·비교 이름에 더한다.
+   - 지난 화: 그 글 첨부에서 해당 화 번호 파일을 고른다(한 글에 전 화를 모으는 제작자). 파일 번호가 최신 화보다 크면 통산 번호로 보고 차이만큼 옮긴 파일을 확인 후보로 낸다. 없으면 그 글 제목에서 화 번호를 뗀 작품 표기(`creatorTitle`)를 블로그 검색어·비교 이름에 더한다. 라틴 문자만인 표기(예: `NANA`)는 일반 별칭 비교(`titleQueries`, 한글 별칭만 씀)에서 빠지므로 `latinName`으로 그 제작자의 티스토리·네이버 블로그에서만 한 번 더 찾고, 후보 작품명·시즌은 anissia 기준으로 돌린다.
    - 공개 Google Drive 폴더(`driveFolderId`): `https://drive.google.com/embeddedfolderview?id=<폴더>`(로그인 없이 HTML 목록)에서 파일을 모은다(`driveFolderFiles`, 하위 폴더 한 단계·폴더 6개까지, 극장판·특별편 폴더 제외). 화 번호가 맞는 파일이 하나이고 번호가 최신 화를 넘지 않으면 자동 적용한다. 직접 입력한 폴더 링크도 같은 방식(확인 후보).
    - 티스토리 글에 카카오 첨부가 없으면 본문의 Google Drive 단일 파일 링크를 후보로 쓴다(felia 등, `tistoryCandidates`).
    - 폰트 첨부(`fontFile`)는 후보에서 뺀다. Jamaker WinPNG(PNG 픽셀에 파일을 담는 형식, `hasWinPng`)는 디코더 라이선스가 없어 직접 풀지 않고 `source.viewerUrl`로 제작자 쪽 뷰어(`harnenim.github.io/Jamaker/WinPNG/Viewer.html?url=<글>`) 링크만 안내한다. `erulabo.com`(직접 만든 블로그)은 파일이 Cloudflare Turnstile 사람 확인 뒤에 있어 자동으로 받지 않고, 원문에서 받으라는 안내만 낸다(우회 금지).
