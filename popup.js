@@ -43,6 +43,7 @@ function show(s){
       const row=document.createElement('p');
       if(url&&['http:','https:'].includes(url.protocol)&&!url.username&&!url.password){const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noreferrer';link.textContent=`${source.creator} · 원문 열기 ↗`;row.append(link);}else row.append(document.createTextNode(source.creator||'출처'));
       if(source.searchUrl&&source.searchUrl!==source.url){try{const search=new URL(source.searchUrl);if(['http:','https:'].includes(search.protocol)&&!search.username&&!search.password){const link=document.createElement('a');link.href=search.href;link.target='_blank';link.rel='noreferrer';link.textContent='블로그 검색 결과 ↗';link.className='source-search';row.append(link);}}catch{}}
+      if(source.viewerUrl){try{const viewer=new URL(source.viewerUrl);if(viewer.protocol==='https:'&&viewer.hostname==='harnenim.github.io'){const link=document.createElement('a');link.href=viewer.href;link.target='_blank';link.rel='noreferrer';link.textContent='WinPNG Viewer로 열기 ↗';link.className='source-search';row.append(link);}}catch{}}
       if(source.title){const title=document.createElement('small');title.textContent=`검색 작품: ${source.title}`;row.append(title);}
       const note=document.createElement('small');note.textContent=source.reason||'원문에서 자막을 확인해 주세요.';row.append(note);
       if(source.latestEpisode){const latest=document.createElement('small');latest.textContent=`등록된 최신 글: ${source.latestEpisode}화 · 검색 대상: ${source.requestedEpisode||s.episode?.episode}화`;row.append(latest);}
