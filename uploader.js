@@ -1,6 +1,6 @@
 import {decodeSubtitle,parseSubtitle} from './lib/subtitles.mjs';
 import {SUBTITLE_EXT,DEFAULT_BOARD,boardUrl,postIdFrom,arcaTitle,arcaBody,headerLine,titleKey,episodeOf,formatOf,normalizeText,sortItems,duplicates,fillArcaForm} from './lib/arca-upload.mjs';
-import {findArcaSubtitles,blockedPage,ARCA_BOARD} from './lib/arca.mjs';
+import {findArcaSubtitles,blockedPage,ARCA_BOARDS} from './lib/arca.mjs';
 import {readArcaViaTab} from './lib/arca-tab.mjs';
 const $=id=>document.getElementById(id);
 const STORE='arcaUpload',SETTINGS='arcaUploadSettings';
@@ -77,7 +77,9 @@ async function openWrite(url){
 
 // 아카라이브 글을 읽는다. 보안 확인에 막히면 보이지 않는 탭으로 다시 읽는다.
 async function readArca(url){
-  try{const r=await fetch(url,{credentials:'omit',signal:AbortSignal.timeout(15000)});if(r.ok){const html=await r.text();if(!blockedPage(html))return html;}}catch{}
+  let status=0;
+  try{const r=await fetch(url,{credentials:'omit',signal:AbortSignal.timeout(15000)});status=r.status;if(r.ok){const html=await r.text();if(!blockedPage(html))return html;}}catch{}
+  if(status===404)throw Error('HTTP 404');
   return readArcaViaTab(url);
 }
 // 같은 작품·같은 화 자막 글(본문 첫 줄 기준)이 이미 있으면 글 주소를 돌려준다.
@@ -92,7 +94,7 @@ async function fillNext(){
   if(!item){running=false;pending=null;status('모든 화를 올렸습니다.');render();return;}
   let board;try{board=boardUrl($('board').value);}catch(e){return stop(e.message);}
   // 같은 화 글이 이미 있으면 기존 글을 새 탭에 열고 멈춘다. '그래도 올리기'를 누른 화는 건너뛴다.
-  if(board===ARCA_BOARD&&!item.allowDuplicate){
+  if(ARCA_BOARDS.includes(board)&&!item.allowDuplicate){
     pending=item;render();status(`${item.episode}화 · 아카라이브에 이미 올라간 글이 있는지 확인 중…`);
     let found=[],checkError='';
     try{found=await existingPosts(item.episode);}catch(e){checkError=e.message;}

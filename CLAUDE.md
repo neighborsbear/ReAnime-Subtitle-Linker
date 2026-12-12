@@ -45,7 +45,7 @@ main에 `manifest.json`이 바뀐 커밋이 푸시되면 `.github/workflows/rele
 
 ## 자막 검색 순서 (`searchSubtitles`)
 
-1. **아카라이브 gamedata 자막 카테고리를 가장 먼저** 확인. 찾으면 바로 반환
+1. **아카라이브 자막 채널(gamedata → datark) 자막 카테고리를 가장 먼저** 확인. 찾으면 바로 반환
 2. anissia 자막 목록(카탈로그, 24시간 캐시)에 등록된 제작자 블로그
 3. 구글 웹 검색(넓은 검색 포함)
 
@@ -57,12 +57,13 @@ main에 `manifest.json`이 바뀐 커밋이 푸시되면 `.github/workflows/rele
 - 본문 첫 줄: `#ReAnime-자막연동기 <작품명 전체> | Episode N`. **실제 판정 기준**이다(작품명은 NFKC 후 글자·숫자만 비교).
 - 본문 끝 줄: `#ReAnime-자막연동기 끝`. 없으면 글이 잘린 것으로 보고 버린다.
 - 새 글은 `MARK`/`END_MARK`로 쓴다. 이름 변경 전 표시 `#씨몽키`(`LEGACY_MARKS`)로 올라간 글도 **계속 읽어야 한다**. `parseHeader`가 반환하는 `mark`와 같은 표시의 끝 줄(`<mark> 끝`)을 찾는다. 읽기 호환을 지우지 않는다.
-- 검색: `https://arca.live/b/gamedata?category=subtitle&target=title_content&keyword=…`. 키워드는 라틴 제목이면 앞 3단어, 그 밖이면 앞 10글자. 최대 3페이지, 글 6개까지 연다.
+- 채널: `ARCA_BOARDS`(`gamedata`, 이전 예정인 `datark`)를 앞에서부터 검색하고, 찾으면 멈춘다. 목록에서는 두 채널의 글 주소를 모두 받으므로 gamedata가 datark로 넘겨져도 동작한다. 없는 채널(HTTP 404)은 숨은 탭으로 다시 열지 않고 안내하지도 않는다. 채널을 바꾸거나 더할 때는 `ARCA_BOARDS`만 고친다.
+- 검색: `https://arca.live/b/<채널>?category=subtitle&target=title_content&keyword=…`. 키워드는 라틴 제목이면 앞 3단어, 그 밖이면 앞 10글자. 최대 3페이지, 글 6개까지 연다.
 - 본문은 HTML을 줄로 되돌린 뒤(`htmlToLines`) 빈 줄이 사라진 SRT/VTT 블록을 `repairBlocks`로 복구한다.
 
 ## 업로드 도우미 (`uploader.*`)
 
-화 순서대로 아카라이브 글쓰기 탭을 열어 카테고리(기본 `자막`)·제목·본문을 채운다. **등록 버튼은 사용자가 직접 누른다**(자동 등록 금지). 글 주소(`/b/<채널>/<번호>`)로 이동하면 등록으로 보고 다음 화로 넘어간다. 채우기 전에 gamedata 채널에서 같은 작품·같은 화 글(본문 첫 줄 기준, `findArcaSubtitles`)을 찾고, 있으면 기존 글을 새 탭에 열고 경고와 함께 멈춘다. 표의 "그래도 올리기"를 누른 화만 이 확인을 건너뛴다. 올린 기록은 `chrome.storage.local`의 `arcaUpload`에 작품별(`titleKey`)로 저장한다. 본문은 Froala 인스턴스 → 붙여넣기 이벤트 → `innerHTML` 순으로 시도하고, `<`·`>`는 이스케이프해 SMI 태그를 글자로 남긴다.
+화 순서대로 아카라이브 글쓰기 탭을 열어 카테고리(기본 `자막`)·제목·본문을 채운다. **등록 버튼은 사용자가 직접 누른다**(자동 등록 금지). 글 주소(`/b/<채널>/<번호>`)로 이동하면 등록으로 보고 다음 화로 넘어간다. 채우기 전에 자막 채널(gamedata·datark)에서 같은 작품·같은 화 글(본문 첫 줄 기준, `findArcaSubtitles`)을 찾고, 있으면 기존 글을 새 탭에 열고 경고와 함께 멈춘다. 표의 "그래도 올리기"를 누른 화만 이 확인을 건너뛴다. 올린 기록은 `chrome.storage.local`의 `arcaUpload`에 작품별(`titleKey`)로 저장한다. 본문은 Froala 인스턴스 → 붙여넣기 이벤트 → `innerHTML` 순으로 시도하고, `<`·`>`는 이스케이프해 SMI 태그를 글자로 남긴다.
 
 ## 저장소 키 (`chrome.storage`)
 
