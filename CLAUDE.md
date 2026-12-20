@@ -95,6 +95,7 @@ main에 `manifest.json`이 바뀐 커밋이 푸시되면 `.github/workflows/rele
 - 주석, 사용자에게 보이는 문구, 오류 메시지는 한국어로 쓴다.
 - `chrome.scripting.executeScript`로 주입하는 함수(`fillArcaForm`, `readArcaDocument`, `controlNativeSubtitles`, `readGoogleResults`)는 직렬화되어 실행되므로 **바깥 변수나 import를 쓰면 안 된다**.
 - `publish`는 탭의 현재 화와 다른 화의 상태를 버린다. 화 자체를 바꿀 때만(`episodeChanged`, `syncTab`) `navigate=true`로 부른다. `getState`를 기다린 뒤 `states.set`을 직접 할 때는 `states.get`으로 다시 읽는다(이전 화 자막이 다음 화로 새는 것 방지).
+- 사이트는 화를 넘길 때 **주소를 먼저 바꾸고 플레이어 iframe은 나중에** 바꾼다. 그래서 `player.js`는 문서가 만들어질 때의 화(`PLAYER_BIND`, `boundKey`)를 기억하고, 다른 화에서는 연결하거나 자막을 그리지 않는다. 내장 자막 기록은 이 확인을 거친 것(`selection.bound`)만 다시 쓴다.
 - 비동기 작업은 `requestId`/토큰으로 낡은 결과를 버린다. `await` 뒤에는 상태가 바뀌었는지 다시 확인하는 기존 패턴을 지킨다.
 - 자막 추출은 자막 파일을 **그 프레임 안에서**(`fetchSubtitleBytes`, ISOLATED world) 받는다. Flixcloud 자막 서버는 Referer/Origin이 플레이어 사이트가 아니면 404를 돌려준다. ReAnime·Flixcloud 밖에서는 `optional_host_permissions`의 `<all_urls>`를 처음 쓸 때 요청한다.
 - 메시지 종류를 추가하면 `background.js` `handle()`의 발신자별 `allowed` 목록에도 넣는다.

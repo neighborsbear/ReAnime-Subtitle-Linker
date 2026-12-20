@@ -11,7 +11,11 @@ import {checkForUpdate} from './lib/update-check.mjs';
 const states=new Map(),selectionJobs=new Map(),nativeJobs=new Map(),publishJobs=new Map(),navigationJobs=new Map();let catalogJob=null,storageQueue=Promise.resolve();
 const parserVersion=2;
 const engineVersion=buildVersion;
-const outdatedRecord=r=>r&&r.parserVersion!==parserVersion&&!r.selection?.id?.startsWith('local:')&&!r.selection?.native;
+// 0.2.71 이전의 내장 자막 기록은 화를 넘길 때 남아 있던 이전 화 플레이어에서 읽었을 수 있어 쓰지 않는다(bound 표시가 없음).
+const staleNative=r=>!!r?.selection?.native&&!r.selection.bound;
+const outdatedRecord=r=>r&&(staleNative(r)||r.parserVersion!==parserVersion&&!r.selection?.id?.startsWith('local:')&&!r.selection?.native);
+// 재생 주소가 가리키는 화의 키. 화를 알 수 없으면 ''.
+const urlKey=value=>{try{const url=new URL(value),slug=url.origin==='https://reanime.cz'&&url.pathname.match(/^\/watch\/([a-z0-9-]+)\/?$/)?.[1],number=Number(url.searchParams.get('ep'));return slug&&number>0?`${slug}:${number}`:'';}catch{return '';}};
 const recordKey=(episode,id)=>`record:${episode.key}|${id}`;
 const publicState=s=>({...s,cueCount:s.cues.length,cues:undefined});
 const compact=s=>({...s,cues:undefined});
@@ -78,7 +82,7 @@ async function applyNativeKorean(tabId,documentId) {
     if(typeof source?.text!=='string'||!['ass','srt','vtt'].includes(source.format))throw Error('플레이어의 한국어 자막을 읽지 못했습니다.');
     const cues=parseSubtitle(source.text,source.format);
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(source.text)))).map(b=>b.toString(16).padStart(2,'0')).join('');
-    const selection={id:`native:${hash}`,title:`플레이어 내장 자막 · ${track.language||'Korean'}`.slice(0,200),creator:'플레이어 내장 한국어',translation:false,native:true,location:probe.list?.find(t=>t.position===track.position)||null,sourceUrl:'',manual:false};
+    const selection={id:`native:${hash}`,title:`플레이어 내장 자막 · ${track.language||'Korean'}`.slice(0,200),creator:'플레이어 내장 한국어',translation:false,native:true,bound:true,location:probe.list?.find(t=>t.position===track.position)||null,sourceUrl:'',manual:false};
     let current=await getState(tabId);if(stale(current))return;
     const saved=(await chrome.storage.local.get(recordKey(current.episode,selection.id)))[recordKey(current.episode,selection.id)];
     current=await getState(tabId);if(stale(current))return;
@@ -159,7 +163,7 @@ async function hydrateEpisode(tabId,slug,number,key,token) {
   try{
     const choice=(await chrome.storage.local.get(`choice:${key}`))[`choice:${key}`];
     if((await getState(tabId)).requestId!==token)return;
-    if(choice){const record=(await chrome.storage.local.get(recordKey({key},choice.id)))[recordKey({key},choice.id)];
+    if(choice){let record=(await chrome.storage.local.get(recordKey({key},choice.id)))[recordKey({key},choice.id)];if(staleNative(record))record=null;
       const current=await getState(tabId);if(current.requestId!==token)return;
       if(record&&!choice.manual&&current.selection?.native&&current.selectedId!==choice.id)return;
       if(record){let cues=record.cues;
@@ -185,7 +189,7 @@ async function syncTab(tabId) {
 async function handle(message,sender) {
   const extension=sender.id===chrome.runtime.id&&sender.url?.startsWith(chrome.runtime.getURL(''));
   const site=sender.frameId===0&&reanime(sender.url),player=sender.url?.startsWith('https://flixcloud.cc/e/')&&reanime(sender.tab?.url);
-  const allowed=extension?['CONNECT','RELOAD_TAB','GET_STATE','SEARCH','SOURCE_SEARCH','SELECT','IMPORT','IMPORT_BATCH','REMOVE_LOCAL','NATIVE_TRACKS','TRANSLATION_PROBE','TRANSLATION_SOURCE','TRANSLATION_OFF','OFFSET','POSITION','APPEARANCE','ENABLED','RESET_SELECTION']:site?['EPISODE','LEAVE','GET_STATE','OPEN_PANEL']:player?['PLAYER_READY']:[];
+  const allowed=extension?['CONNECT','RELOAD_TAB','GET_STATE','SEARCH','SOURCE_SEARCH','SELECT','IMPORT','IMPORT_BATCH','REMOVE_LOCAL','NATIVE_TRACKS','TRANSLATION_PROBE','TRANSLATION_SOURCE','TRANSLATION_OFF','OFFSET','POSITION','APPEARANCE','ENABLED','RESET_SELECTION']:site?['EPISODE','LEAVE','GET_STATE','OPEN_PANEL']:player?['PLAYER_BIND','PLAYER_READY']:[];
   if(!allowed.includes(message?.type))throw Error('허용되지 않은 요청입니다.');
   const tabId=extension?message.tabId:sender.tab.id;
   if(!Number.isInteger(tabId))throw Error('ReAnime 탭을 먼저 열어주세요.');
@@ -210,8 +214,14 @@ async function handle(message,sender) {
     catch{throw Error('팝업을 열지 못했습니다. 크롬 우상단의 확장 아이콘을 눌러 주세요.');}
     return {ok:true};
   }
-  let s=await getState(tabId);s=states.get(tabId)||s;
+  // 플레이어 문서가 만들어질 때 보고 있던 화를 알려 준다. 사이트는 주소를 먼저 바꾸고 플레이어를 나중에 바꾸므로,
+  // 플레이어는 이 값을 계속 들고 있다가 다른 화에서는 연결하지 않는다.
+  if(message.type==='PLAYER_BIND')return {episodeKey:urlKey(sender.tab.url)};
+  let s=await getState(tabId);
+  if(message.type==='PLAYER_READY'){const key=urlKey(sender.tab.url);if(key&&key!==s.episode?.key)await syncTab(tabId);}
+  s=states.get(tabId)||s;
   if(message.type==='GET_STATE')return {state:publicState(s)};
+  if(message.type==='PLAYER_READY'&&message.episodeKey&&message.episodeKey!==s.episode?.key)return {state:s};
   if(message.type==='PLAYER_READY'){s={...s,playerReady:true,playerFrameId:sender.frameId};await publish(tabId,s);void applyNativeKorean(tabId,sender.documentId);return {state:await getState(tabId)};}
   if(!s.episode)throw Error('재생 화면에서 작품과 화를 선택한 뒤 다시 연결해 주세요.');
   if(message.type==='TRANSLATION_OFF') {

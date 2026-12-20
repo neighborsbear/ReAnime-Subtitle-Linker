@@ -2,12 +2,15 @@
   if(!Array.from(location.ancestorOrigins||[]).includes('https://reanime.cz'))return;
   // 지원 플레이어가 자체 자막을 초기화하기 전에 적용한다.
   try {localStorage.setItem('artplayer-subtitle-pref-sub','off');localStorage.setItem('artplayer-subtitle-pref-dub','off');}catch{}
-  let state=null,video=null,host=null,target=null,last='',alive=true,stateRevision=0,englishActive=false,pip=null,pipButton=null,pipNotice=null,reconnect=null;
+  let state=null,video=null,host=null,target=null,last='',alive=true,stateRevision=0,englishActive=false,pip=null,pipButton=null,pipNotice=null,reconnect=null,boundKey='';
+  // 이 플레이어가 맡은 화. 화를 넘기면 주소가 먼저 바뀌고 이 문서는 잠시 남으므로, 다른 화에서는 연결하거나 자막을 그리지 않는다.
+  const bound=chrome.runtime.sendMessage({type:'PLAYER_BIND'}).then(r=>{boundKey=r?.episodeKey||'';}).catch(()=>{});
+  const mine=()=>!boundKey||!state?.episode||state.episode.key===boundKey;
   chrome.runtime.onMessage.addListener((message,sender,respond)=>{
     if(sender.id!==chrome.runtime.id)return;
     if(message.type==='STATE'){stateRevision++;state=message.state;last='';
       // 화가 바뀌어 백그라운드가 플레이어 연결을 잊었으면 다시 알린다(내장 한국어 자막 확인에 필요).
-      if(state?.episode&&!state.playerReady&&video&&reconnect)reconnect();}
+      if(state?.episode&&mine()&&!state.playerReady&&video&&reconnect)reconnect();}
     if(message.type==='ENGLISH_SOURCE'||message.type==='TRACK_SOURCE'){
       if(message.type==='ENGLISH_SOURCE')englishActive=true;
       import(chrome.runtime.getURL('lib/translation.mjs')).then(({loadTrackSubtitle})=>loadTrackSubtitle(message.track||[...document.scripts].map(s=>s.textContent).join('\n'))).then(respond).catch(e=>respond({error:e.message}));return true;
@@ -17,7 +20,7 @@
     const notice=text=>{if(pipNotice){pipNotice.textContent=text;pipNotice.hidden=!text;}};
     pip=createPipController({getVideo:()=>video,getState:()=>state,onError:notice,onChange:status=>{if(pipButton){pipButton.disabled=status.pending;pipButton.textContent=status.pending?'PIP 준비 중…':status.active?'자막 PIP 닫기':'자막 PIP · 베타';}}});
     const disable=()=>{if(!englishActive)for(const t of video?.textTracks||[])t.mode='disabled';};
-    const connect=async()=>{const revision=stateRevision;try{const r=await chrome.runtime.sendMessage({type:'PLAYER_READY'});if(r?.state&&revision===stateRevision){state=r.state;last='';}}catch{alive=false;}};
+    const connect=async()=>{await bound;const revision=stateRevision;try{const r=await chrome.runtime.sendMessage({type:'PLAYER_READY',episodeKey:boundKey});if(!boundKey)boundKey=r?.state?.episode?.key||'';if(r?.state&&revision===stateRevision){state=r.state;last='';}}catch{alive=false;}};
     let reconnecting=0;reconnect=()=>{const now=Date.now();if(now-reconnecting<3000)return;reconnecting=now;void connect();};
     const observe=new MutationObserver(()=>attach());
     function attach(){
@@ -34,7 +37,7 @@
     }
     function draw(){
       if(!alive){void pip.close();host?.remove();observe.disconnect();return;}
-      if(video&&target&&state){const cues=state.enabled?activeCues(state.cues||[],video.currentTime,state.offset):[];
+      if(video&&target&&state){const cues=state.enabled&&mine()?activeCues(state.cues||[],video.currentTime,state.offset):[];
         const height=video.clientHeight||540,key=JSON.stringify([cues,state.appearance,height]);
         if(key!==last){renderCues(target,cues,state.appearance,height);last=key;}}
       requestAnimationFrame(draw);
