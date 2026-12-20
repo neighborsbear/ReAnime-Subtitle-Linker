@@ -7,6 +7,8 @@ import {checkForUpdate,getUpdateInfo} from './lib/update-check.mjs';
 import {probeSubtitleTracks,fetchSubtitleBytes,fetchHlsSubtitle,diagnoseFrame,readCueTrack,sortTracks,LANGUAGE_NAMES,looksLikeSubtitle,guessLanguage,formatOfText,bytesFromBase64,textFromBytes,toSrt,fileName} from './lib/extract.mjs';
 const $=id=>document.getElementById(id);let pageUrl='',tabId=null,state=null,busy=false,editing=false,lastCandidateKey='',lastSourcesKey='';
 const messages={'identity-unresolved':'한국어 작품명을 확정하지 못했습니다. 작품 정보를 수정해 주세요',idle:'자막 대기 중',searching:'한국어 자막 찾는 중…',ready:'한국어 자막 적용됨',review:'작품·화가 맞는 후보를 직접 선택해 주세요','anime-not-found':'작품이 자막 목록에 없어 제작자 출처를 조회하지 못했습니다','source-not-found':'작품은 찾았지만 등록된 자막 제작자가 없습니다','not-found':'확인한 출처에서 해당 화의 자막을 찾지 못했습니다',unsupported:'자동으로 가져오지 못한 출처가 있습니다. 아래 안내를 확인해 주세요.',error:'검색에 실패했습니다. 아래 출처와 실패 이유를 확인해 주세요.'};
+// 플레이어 자막 메뉴에서의 위치를 글로 적는다.
+const trackPlace=t=>`${t.menu?`'${t.menu}' `:'자막 '}메뉴 위에서 ${t.position}번째 (전체 ${t.total}개) · ${t.label||'이름 없음'}`;
 function error(text){$('error').textContent=text||'';$('error').hidden=!text;}
 function show(s){
   if(!s)return;const previous=state;state=s;
@@ -32,6 +34,8 @@ function show(s){
   $('connectionHint').hidden=s.siteConnected!==false;
   if(s.error!==previous?.error||s.episode?.key!==previous?.episode?.key)error(s.error);
   $('current').textContent=s.selection?`${s.selection.title} · ${s.selection.creator}`:'불러온 자막 없음';
+  const place=s.selection?.native&&s.selection.location;$('nativePlace').hidden=!place;$('nativePlace').textContent=place?`플레이어 위치: ${trackPlace(place)}`:'';
+  $('removeLocal').hidden=!s.selection?.id?.startsWith('local:')||isTranslation(s.selection);
   const safeSource=/^https:\/\/[a-z0-9.-]+\//i.test(s.selection?.sourceUrl||'');$('source').hidden=!safeSource;if(safeSource)$('source').href=s.selection.sourceUrl;
   if(!editing){$('title').value=s.episode?.title||'';$('season').value=s.episode?.season??'';$('episode').value=s.episode?.episode||1;}
   const key=JSON.stringify(s.candidates||[]);if(key!==lastCandidateKey){lastCandidateKey=key;$('candidates').replaceChildren();for(const c of s.candidates||[]){const option=document.createElement('option');option.value=c.id;option.textContent=`${c.creator} · ${c.title}${c.match==='review'?' · 확인 필요':''}`;$('candidates').append(option);}if(!$('candidates').children.length)$('candidates').append(new Option('검색 결과 없음',''));}
@@ -61,8 +65,8 @@ function show(s){
   $('sourceSearch').disabled=busy||!s.episode;
   $('translationSection').hidden=!s.episode;$('translate').disabled=!s.episode||translationStopping||busy&&!translationController;
   $('translate').checked=!translationStopping&&!!(translationController||s.translationRequested||isTranslation(s.selection)&&s.enabled);
-  for(const id of ['openFile','reviewFile','search','connect','reloadPage'])$(id).disabled=busy;
-  if(previous?.episode?.key!==s.episode?.key){editing=false;$('translationProgress').hidden=true;$('translationProgress').textContent='';$('importStatus').hidden=true;}
+  for(const id of ['openFile','openFolder','removeLocal','nativeFind','reviewFile','search','connect','reloadPage'])$(id).disabled=busy;
+  if(previous?.episode?.key!==s.episode?.key){editing=false;$('translationProgress').hidden=true;$('translationProgress').textContent='';$('importStatus').hidden=true;$('nativeList').hidden=true;$('nativeList').replaceChildren();$('nativeStatus').textContent='';}
   if(isTranslation(previous?.selection)&&!isTranslation(s.selection)){$('translationProgress').hidden=true;$('translationProgress').textContent='';}
   if(s.translationRequested&&!translationController&&$('translationProgress').hidden){$('translationProgress').hidden=false;$('translationProgress').textContent='번역이 완료되지 않았습니다. 토글을 껐다 켜면 다시 시작합니다.';}
 }
@@ -82,6 +86,23 @@ $('replace').onclick=()=>action('SELECT',{id:$('candidates').value});
 $('sourceSearch').onclick=()=>action('SOURCE_SEARCH',{url:$('sourceUrl').value});
 $('automatic').onclick=()=>{editing=false;$('translationProgress').hidden=true;void action('RESET_SELECTION');};
 $('openFile').onclick=()=>$('file').click();
+$('openFolder').onclick=()=>$('folder').click();
+$('removeLocal').onclick=()=>action('REMOVE_LOCAL',{episodeKey:state?.episode?.key});
+$('nativeFind').onclick=async()=>{
+  if(busy)return;const key=state?.episode?.key,list=$('nativeList');list.hidden=true;list.replaceChildren();$('nativeStatus').textContent='플레이어 자막 메뉴 확인 중…';
+  try{
+    const {tracks,recommended}=await send('NATIVE_TRACKS');if(state?.episode?.key!==key)return;
+    if(!tracks.length){$('nativeStatus').textContent='플레이어 메뉴에 내장 자막이 없습니다. 영상을 재생한 뒤 다시 찾아 보세요.';return;}
+    const native=state.selection?.native,used=native?state.selection.location?.position||recommended:null;
+    $('nativeStatus').textContent=`내장 자막 ${tracks.length}개 · 순서는 플레이어 자막 메뉴에 보이는 위에서부터의 위치입니다(끄기 항목 포함).`;
+    for(const t of tracks){const li=document.createElement('li'),info=document.createElement('div'),name=document.createElement('span'),detail=document.createElement('small');
+      if(t.position===used||!native&&t.position===recommended)li.className='best';info.className='info';name.className='lang';
+      name.textContent=`${t.position}번째 · ${t.label||'이름 없음'}${t.position===used?' · 사용 중':''}`;
+      detail.textContent=[t.lang&&LANGUAGE_NAMES[t.lang],t.format.toUpperCase(),[t.host,t.file].filter(Boolean).join(' / ')].filter(Boolean).join(' · ');
+      info.append(name,detail);li.append(info);list.append(li);}
+    list.hidden=false;
+  }catch(e){$('nativeStatus').textContent=e.message;}
+};
 $('reviewFile').onclick=()=>$('file').click();
 let translationController=null,translator=null,translationStopping=false;
 async function stopTranslation(){
@@ -127,16 +148,18 @@ function selectTab(tab){for(const item of tabs){const selected=item===tab;item.s
 for(const tab of tabs){tab.onclick=()=>selectTab(tab);tab.onkeydown=event=>{const index=tabs.indexOf(tab);const next=event.key==='ArrowRight'?(index+1)%tabs.length:event.key==='ArrowLeft'?(index+tabs.length-1)%tabs.length:event.key==='Home'?0:event.key==='End'?tabs.length-1:null;if(next===null)return;event.preventDefault();selectTab(tabs[next]);tabs[next].focus();};}
 for(const k of ['title','season','episode'])$(k).oninput=()=>{editing=true;};
 $('search').onclick=()=>{editing=false;void action('SEARCH',{title:$('title').value,season:$('season').value===''?null:+$('season').value,episode:+$('episode').value});};
-$('file').onchange=async()=>{
-  const files=Array.from($('file').files),episode=state?.episode?{...state.episode}:null;if(!files.length||busy)return;
+async function importFiles(input,folder){
+  const files=Array.from(input.files),episode=state?.episode?{...state.episode}:null;if(!files.length||busy)return;
   busy=true;error('');show(state);$('importStatus').hidden=false;$('importStatus').textContent='회차별 자막 확인·저장 중…';
   try{
     if(!episode)throw Error('재생 페이지에서 작품과 화를 먼저 확인해 주세요.');
-    const prepared=await prepareSubtitleFiles(files,episode);
+    const {files:prepared,notes}=await prepareSubtitleFiles(files,episode,{folder});
     const result=await send('IMPORT_BATCH',{files:prepared,episodeKey:episode.key,episodeNumber:episode.episode});show(result.state);
-    $('importStatus').hidden=false;$('importStatus').textContent=`${result.importedCount}개 회차 자막 저장 완료 · 다음 화에서 자동으로 적용됩니다.${prepared.some(file=>file.episode===episode.episode)?'':' 현재 화 자막은 포함되어 있지 않습니다.'}`;
-  }catch(e){$('importStatus').hidden=true;error(e.message);}finally{$('file').value='';busy=false;show(state);}
-};
+    $('importStatus').hidden=false;$('importStatus').textContent=[prepared.length===1&&prepared[0].episode===episode.episode?`${episode.episode}화에만 저장했습니다.`:`${prepared.map(file=>file.episode).join(', ')}화 저장 완료 · 각 화에서 자동으로 적용됩니다.`,prepared.some(file=>file.episode===episode.episode)?'':`현재 ${episode.episode}화 자막은 들어 있지 않습니다.`,...notes].filter(Boolean).join('\n');
+  }catch(e){$('importStatus').hidden=true;error(e.message);}finally{input.value='';busy=false;show(state);}
+}
+$('file').onchange=()=>importFiles($('file'),false);
+$('folder').onchange=()=>importFiles($('folder'),true);
 $('enabled').onchange=()=>action('ENABLED',{value:$('enabled').checked});
 const offset=value=>action('OFFSET',{value});$('offset').onchange=()=>offset(+$('offset').value);$('earlier').onclick=()=>offset((state?.offset||0)-.1);$('later').onclick=()=>offset((state?.offset||0)+.1);$('resetOffset').onclick=()=>offset(0);
 const appearance=()=>action('APPEARANCE',{value:{scale:+$('scale').value/100,background:$('background').checked,outline:$('outline').checked,shadow:$('shadow').checked}});

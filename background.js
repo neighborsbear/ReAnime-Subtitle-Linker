@@ -35,7 +35,9 @@ async function getState(tabId) {
   if(states.has(tabId))return states.get(tabId);
   states.set(tabId,s);return s;
 }
-async function publish(tabId,s) {
+// 화가 바뀌는 사이에 이전 화 상태를 들고 있던 작업이 새 화 상태를 덮어쓰지 못하게 막는다. 화 자체를 바꿀 때만 navigate를 쓴다.
+async function publish(tabId,s,navigate=false) {
+  const current=states.get(tabId);if(!navigate&&current&&current.episode?.key!==s.episode?.key)return;
   s.engineVersion=engineVersion;
   states.set(tabId,s);
   const job=(publishJobs.get(tabId)||Promise.resolve()).catch(()=>{}).then(async()=>{
@@ -76,7 +78,7 @@ async function applyNativeKorean(tabId,documentId) {
     if(typeof source?.text!=='string'||!['ass','srt','vtt'].includes(source.format))throw Error('플레이어의 한국어 자막을 읽지 못했습니다.');
     const cues=parseSubtitle(source.text,source.format);
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(source.text)))).map(b=>b.toString(16).padStart(2,'0')).join('');
-    const selection={id:`native:${hash}`,title:`플레이어 내장 자막 · ${track.language||'Korean'}`.slice(0,200),creator:'플레이어 내장 한국어',translation:false,native:true,sourceUrl:'',manual:false};
+    const selection={id:`native:${hash}`,title:`플레이어 내장 자막 · ${track.language||'Korean'}`.slice(0,200),creator:'플레이어 내장 한국어',translation:false,native:true,location:probe.list?.find(t=>t.position===track.position)||null,sourceUrl:'',manual:false};
     let current=await getState(tabId);if(stale(current))return;
     const saved=(await chrome.storage.local.get(recordKey(current.episode,selection.id)))[recordKey(current.episode,selection.id)];
     current=await getState(tabId);if(stale(current))return;
@@ -106,7 +108,7 @@ async function catalog(tabId,token) {
   return catalogJob;
 }
 async function select(tabId,candidate,manual,expectedToken=null) {
-  let before=await getState(tabId);const key=before.episode.key,job=crypto.randomUUID();selectionJobs.set(tabId,job);
+  let before=await getState(tabId);before=states.get(tabId)||before;const key=before.episode.key,job=crypto.randomUUID();selectionJobs.set(tabId,job);
   if(manual){before={...before,requestId:job,translationRequested:false};states.set(tabId,before);}
   const savedKey=recordKey(before.episode,candidate.id),saved=(await chrome.storage.local.get(savedKey))[savedKey];
   let cues=outdatedRecord(saved)?null:saved?.cues;
@@ -149,7 +151,7 @@ async function episodeChanged(tabId,slug,number,navigationToken) {
   if(navigationJobs.get(tabId)!==navigationToken)return existing;
   if(existing.episode?.key===key){await publish(tabId,existing);return existing;}
   selectionJobs.delete(tabId);
-  const token=crypto.randomUUID();await publish(tabId,{...initialState({key,slug,title:slug,season:1,episode:number}),requestId:token,status:'searching',progress:'작품 정보 확인 중'});
+  const token=crypto.randomUUID();await publish(tabId,{...initialState({key,slug,title:slug,season:1,episode:number}),requestId:token,status:'searching',progress:'작품 정보 확인 중'},true);
   void hydrateEpisode(tabId,slug,number,key,token);
   return getState(tabId);
 }
@@ -178,12 +180,12 @@ async function syncTab(tabId) {
   if(navigationJobs.get(tabId)!==token)return getState(tabId);
   const slug=reanime(tab.url)&&url.pathname.match(/^\/watch\/([a-z0-9-]+)\/?$/)?.[1],number=Number(url.searchParams.get('ep'));
   if(slug&&number>0)return episodeChanged(tabId,slug,number,token);
-  selectionJobs.delete(tabId);await publish(tabId,initialState());return getState(tabId);
+  selectionJobs.delete(tabId);await publish(tabId,initialState(),true);return getState(tabId);
 }
 async function handle(message,sender) {
   const extension=sender.id===chrome.runtime.id&&sender.url?.startsWith(chrome.runtime.getURL(''));
   const site=sender.frameId===0&&reanime(sender.url),player=sender.url?.startsWith('https://flixcloud.cc/e/')&&reanime(sender.tab?.url);
-  const allowed=extension?['CONNECT','RELOAD_TAB','GET_STATE','SEARCH','SOURCE_SEARCH','SELECT','IMPORT','IMPORT_BATCH','TRANSLATION_PROBE','TRANSLATION_SOURCE','TRANSLATION_OFF','OFFSET','POSITION','APPEARANCE','ENABLED','RESET_SELECTION']:site?['EPISODE','LEAVE','GET_STATE','OPEN_PANEL']:player?['PLAYER_READY']:[];
+  const allowed=extension?['CONNECT','RELOAD_TAB','GET_STATE','SEARCH','SOURCE_SEARCH','SELECT','IMPORT','IMPORT_BATCH','REMOVE_LOCAL','NATIVE_TRACKS','TRANSLATION_PROBE','TRANSLATION_SOURCE','TRANSLATION_OFF','OFFSET','POSITION','APPEARANCE','ENABLED','RESET_SELECTION']:site?['EPISODE','LEAVE','GET_STATE','OPEN_PANEL']:player?['PLAYER_READY']:[];
   if(!allowed.includes(message?.type))throw Error('허용되지 않은 요청입니다.');
   const tabId=extension?message.tabId:sender.tab.id;
   if(!Number.isInteger(tabId))throw Error('ReAnime 탭을 먼저 열어주세요.');
@@ -208,7 +210,7 @@ async function handle(message,sender) {
     catch{throw Error('팝업을 열지 못했습니다. 크롬 우상단의 확장 아이콘을 눌러 주세요.');}
     return {ok:true};
   }
-  let s=await getState(tabId);
+  let s=await getState(tabId);s=states.get(tabId)||s;
   if(message.type==='GET_STATE')return {state:publicState(s)};
   if(message.type==='PLAYER_READY'){s={...s,playerReady:true,playerFrameId:sender.frameId};await publish(tabId,s);void applyNativeKorean(tabId,sender.documentId);return {state:await getState(tabId)};}
   if(!s.episode)throw Error('재생 화면에서 작품과 화를 선택한 뒤 다시 연결해 주세요.');
@@ -219,6 +221,21 @@ async function handle(message,sender) {
     await publish(tabId,s);
     if(s.selectedId)await saveSelection(s);
     await hideNativeEnglish(tabId,s);return {state:publicState(await getState(tabId))};
+  }
+  // 플레이어 자막 메뉴의 내장 자막 목록과 메뉴 안의 위치를 돌려준다.
+  if(message.type==='NATIVE_TRACKS') {
+    if(!s.playerReady||!Number.isInteger(s.playerFrameId))throw Error('HD-2 / Flixcloud 플레이어를 먼저 재생해 주세요.');
+    const [probe]=await chrome.scripting.executeScript({target:{tabId,frameIds:[s.playerFrameId]},world:'MAIN',func:controlNativeSubtitles,args:['probe']}).catch(()=>[]);
+    if(!probe?.result?.ready)throw Error('플레이어를 읽지 못했습니다. 영상을 재생한 뒤 다시 찾아 주세요.');
+    return {tracks:probe.result.list||[],recommended:probe.result.tracks?.ko?.position||null};
+  }
+  // 이 화에 저장된 내 파일만 지운다. 다른 화에 저장된 파일은 그대로 둔다.
+  if(message.type==='REMOVE_LOCAL') {
+    if(message.episodeKey!==s.episode.key||!s.selection?.id?.startsWith('local:')||isTranslation(s.selection))throw Error('이 화에 적용된 내 파일이 없습니다.');
+    const keys=[`choice:${s.episode.key}`,recordKey(s.episode,s.selectedId)];selectionJobs.delete(tabId);
+    s={...s,requestId:crypto.randomUUID(),selection:null,selectedId:null,manual:false,cues:[],offset:0,status:'idle',searchStatus:null,error:'',progress:''};await publish(tabId,s);
+    const job=storageQueue.catch(()=>{}).then(()=>chrome.storage.local.remove(keys));storageQueue=job;await job;
+    return {state:publicState(await getState(tabId))};
   }
   if(message.type==='TRANSLATION_PROBE') {
     if(!s.playerReady||!Number.isInteger(s.playerFrameId))throw Error('HD-2 / Flixcloud 플레이어를 먼저 재생해 주세요.');
@@ -282,7 +299,10 @@ async function handle(message,sender) {
       if(key===s.episode.key&&file.episode!==s.episode.episode||targetKeys.has(key))throw Error('수정한 화수와 재생 주소의 회차가 겹칩니다. 현재 화 파일만 선택하거나 작품 정보의 화수를 확인해 주세요.');targetKeys.add(key);
       parsed.push({...file,key,bytes,cues:parseSubtitle(file.text,file.format)});
     }
-    const previous=s,values={},records=[];
+    // 현재 화 파일이 있으면 진행 중인 자동 검색을 먼저 멈춘다(검색 진행 표시 때문에 저장이 실패하거나 나중에 덮어쓰이지 않게).
+    s=states.get(tabId)||s;if(message.episodeKey!==s.episode?.key)throw Error('파일을 여는 동안 작품이나 화가 바뀌었습니다. 현재 화에서 파일을 다시 열어주세요.');
+    if(parsed.some(file=>file.key===s.episode.key)){selectionJobs.delete(tabId);s={...s,requestId:crypto.randomUUID(),translationRequested:false,status:s.cues.length?'ready':'idle',progress:''};states.set(tabId,s);}
+    const importToken=s.requestId,currentKey=s.episode.key,values={},records=[];
     for(const file of parsed){
       const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',file.bytes))).map(b=>b.toString(16).padStart(2,'0')).join('');
       const episode={...s.episode,key:file.key,episode:file.episode};
@@ -293,12 +313,12 @@ async function handle(message,sender) {
       values[`choice:${episode.key}`]={id:selection.id,manual:true,enabled:true,episode};records.push(next);
     }
     const job=storageQueue.catch(()=>{}).then(async()=>{
-      if(states.get(tabId)!==previous)throw Error('파일을 여는 동안 작품이나 자막 선택이 바뀌었습니다. 다시 열어주세요.');
+      const now=states.get(tabId);if(now?.episode?.key!==currentKey||parsed.some(file=>file.key===currentKey)&&now.requestId!==importToken)throw Error('파일을 여는 동안 작품이나 자막 선택이 바뀌었습니다. 다시 열어주세요.');
       await chrome.storage.local.set(values);
     });storageQueue=job;await job;
-    const next=records.find(record=>record.episode.key===s.episode.key&&record.episode.episode===s.episode.episode);
-    if(next&&states.get(tabId)===previous){
-      selectionJobs.delete(tabId);states.set(tabId,next);await hideNativeEnglish(tabId,next);
+    const saved=records.find(record=>record.episode.key===currentKey),now=states.get(tabId);
+    if(saved&&now?.requestId===importToken){
+      const next={...saved,playerReady:now.playerReady,playerFrameId:now.playerFrameId,siteConnected:now.siteConnected};states.set(tabId,next);await hideNativeEnglish(tabId,next);
       if(states.get(tabId)===next)await publish(tabId,next);
     }
     return {state:publicState(await getState(tabId)),importedCount:records.length};
